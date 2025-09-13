@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Nothing — do nothing game</title>
+<style>
+  :root{ --bg:#0b1220; --accent:#60a5fa; --calm:#34d399; --muted:#9fb0c8; }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071426,#041326);color:var(--muted);display:flex;align-items:center;justify-content:center;}
+  .card{width:min(720px,94vw);height:60vh;min-height:320px;border-radius:12px;background:rgba(255,255,255,0.02);box-shadow:0 10px 30px rgba(2,6,23,0.6);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;gap:12px;position:relative}
+  h1{margin:0;color:#e6f4ea;font-size:20px}
+  .timer{font-size:56px;font-weight:700;color:var(--accent);letter-spacing:0.02em}
+  .hint{color:var(--muted);font-size:14px}
+  .status{padding:8px 12px;border-radius:999px;background:rgba(255,255,255,0.02);font-weight:600}
+  .controls{position:absolute;right:14px;top:14px;display:flex;gap:8px}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:8px 10px;border-radius:8px;color:var(--muted);cursor:pointer}
+  .btn.primary{background:var(--accent);color:#001827;border:0}
+  .note{font-size:13px;color:var(--muted);margin-top:6px;}
+  .big-msg{font-size:18px;color:var(--calm);font-weight:700}
+  footer{position:absolute;left:14px;bottom:12px;font-size:12px;color:var(--muted)}
+  /* subtle breathing animation for focus */
+  @keyframes breathe { 0%{transform:scale(1)} 50%{transform:scale(1.02)} 100%{transform:scale(1)} }
+  .breath{animation:breathe 4s ease-in-out infinite;}
+  /* cursor change to emphasize "do nothing" */
+  .card.nodrag{cursor:default}
+</style>
+</head>
+<body>
+  <div class="card nodrag" id="card" role="application" aria-label="Nothing game. Do nothing and don't touch anything.">
+    <div class="controls">
+      <button class="btn" id="resetBest">Reset Best</button>
+      <button class="btn primary" id="restart">Restart (do nothing)</button>
+    </div>
+
+    <h1>Nothing</h1>
+    <div class="timer" id="timer">00:00.00</div>
+    <div class="hint">Objective: Do nothing. Don't click/tap or press keys. The timer runs while you do nothing.</div>
+
+    <div class="status" id="status">Waiting to start…</div>
+    <div class="note">Tip: Start by leaving this page alone. Return to see your best time.</div>
+
+    <div class="big-msg" id="msg" aria-live="polite"></div>
+    <footer>Made with ❤️ — the point is to relax.</footer>
+  </div>
+
+<script>
+(() => {
+  const timerEl = document.getElementById('timer');
+  const statusEl = document.getElementById('status');
+  const msgEl = document.getElementById('msg');
+  const restartBtn = document.getElementById('restart');
+  const resetBestBtn = document.getElementById('resetBest');
+
+  let running = false;
+  let startTime = 0;
+  let rafId = null;
+  let best = Number(localStorage.getItem('nothing_best') || 0);
+
+  function formatTime(ms){
+    const s = Math.floor(ms/1000);
+    const mm = Math.floor(s/60).toString().padStart(2,'0');
+    const ss = (s % 60).toString().padStart(2,'0');
+    const cs = Math.floor((ms % 1000)/10).toString().padStart(2,'0');
+    return `${mm}:${ss}.${cs}`;
+  }
+
+  function update(){
+    if(!running) return;
+    const now = performance.now();
+    const elapsed = now - startTime;
+    timerEl.textContent = formatTime(elapsed);
+    statusEl.textContent = 'Doing nothing…';
+    rafId = requestAnimationFrame(update);
+  }
+
+  function start(){
+    if(running) return;
+    msgEl.textContent = '';
+    running = true;
+    startTime = performance.now();
+    timerEl.textContent = '00:00.00';
+    statusEl.textContent = 'Doing nothing…';
+    document.getElementById('card').classList.add('breath');
+    rafId = requestAnimationFrame(update);
+  }
+
+  function stop(reason){
+    if(!running) {
+      // if never started, treat restart click as start
+      if(reason === 'restart') start();
+      return;
+    }
+    running = false;
+    cancelAnimationFrame(rafId);
+    const elapsed = performance.now() - startTime;
+    timerEl.textContent = formatTime(elapsed);
+    statusEl.textContent = 'You touched something.';
+    msgEl.textContent = `You lasted ${formatTime(elapsed)} — nice try.`;
+    document.getElementById('card').classList.remove('breath');
+
+    // save best
+    if(elapsed > best){
+      best = elapsed;
+      localStorage.setItem('nothing_best', String(best));
+      msgEl.textContent += ' New best!';
+    } else {
+      const bestStr = best ? ` Best: ${formatTime(best)}.` : '';
+      msgEl.textContent += bestStr;
+    }
+  }
+
+  // Initialize display of best
+  if(best){
+    msgEl.textContent = `Best: ${formatTime(best)}. Click "Restart" and then do nothing to try to beat it.`;
+  } else {
+    msgEl.textContent = 'No best yet — try it!';
+  }
+
+  // User interactions that break "nothing"
+  function userBroke(ev){
+    // allow clicking the Restart or Reset buttons without losing (these have their own handlers)
+    const path = ev.composedPath ? ev.composedPath() : (ev.path || []);
+    if(path && path.length){
+      for(const el of path){
+        if(el && (el.id === 'restart' || el.id === 'resetBest' || el.tagName === 'BUTTON')) return;
+      }
+    }
+    // If click was on controls area intentionally (buttons), trust button handlers above.
+    stop('broke');
+  }
+
+  // Attach listeners that constitute "doing something"
+  // click / mousedown / touchstart / keydown / wheel / pointerdown
+  ['click','mousedown','touchstart','keydown','wheel','pointerdown'].forEach(evName => {
+    window.addEventListener(evName, userBroke, {passive:true});
+  });
+
+  // But the restart button should start anew (and not immediately trigger stop)
+  restartBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    start();
+  });
+  resetBestBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    best = 0;
+    localStorage.removeItem('nothing_best');
+    msgEl.textContent = 'Best cleared. Try again.';
+  });
+
+  // If user switches tab or window visibility changes, consider that "doing nothing" paused — but we'll stop the run
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden && running){
+      // you looked away — that still counts as doing nothing, so keep running but update message
+      statusEl.textContent = 'Doing nothing (tab hidden)…';
+    }
+  });
+
+  // A gentle invite: starting by clicking anywhere on the card (except controls) can start the timer
+  const card = document.getElementById('card');
+  card.addEventListener('click', (e) => {
+    // if they clicked a control button we already handled it; otherwise if not running, start the run
+    const isBtn = e.target.closest('button');
+    if(isBtn) return;
+    if(!running) start();
+    // if already running, clicking counts as touch => stop (handled by global listener)
+  });
+
+})();
+</script>
+</body>
+</html>
